@@ -1,0 +1,256 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "Open Kiali",
+      "tooltip": "Service mesh topology in Kiali",
+      "type": "link",
+      "url": "http://kiali.observability.svc.cluster.local:20001/kiali"
+    },
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "Open Jaeger",
+      "tooltip": "Distributed trace search",
+      "type": "link",
+      "url": "http://jaeger-query.observability.svc.cluster.local:16686"
+    }
+  ],
+  "liveNow": false,
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 1,
+      "title": "Service Dependency Map",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 12, "w": 24, "x": 0, "y": 1 },
+      "id": 2,
+      "options": {
+        "edges": {
+          "mainStatUnit": "reqps"
+        },
+        "nodes": {
+          "arcs": [
+            {
+              "color": "green",
+              "dataRef": "successRate",
+              "displayName": "Success",
+              "unit": "percentunit"
+            },
+            {
+              "color": "red",
+              "dataRef": "errorRate",
+              "displayName": "Errors",
+              "unit": "percentunit"
+            }
+          ],
+          "mainStatUnit": "reqps"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(http_server_requests_total[5m])) by (service_name)",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "{{service_name}}",
+          "refId": "nodes"
+        },
+        {
+          "expr": "sum(rate(http_client_downstream_errors_total[5m])) by (service_name)",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "{{service_name}}",
+          "refId": "errors"
+        }
+      ],
+      "title": "Service Topology (Node Graph)",
+      "type": "nodeGraph"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 13 },
+      "id": 3,
+      "title": "Service Health Matrix",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "custom": {
+            "align": "auto",
+            "cellOptions": { "type": "auto" },
+            "inspect": false
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 1 },
+              { "color": "red", "value": 5 }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Error Rate %" },
+            "properties": [
+              { "id": "unit", "value": "percent" },
+              { "id": "custom.cellOptions", "value": { "type": "color-background" } }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "P95 Latency (ms)" },
+            "properties": [
+              { "id": "unit", "value": "ms" },
+              { "id": "custom.cellOptions", "value": { "type": "color-background" } }
+            ]
+          }
+        ]
+      },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 14 },
+      "id": 4,
+      "options": {
+        "cellHeight": "sm",
+        "footer": { "show": false },
+        "showHeader": true,
+        "sortBy": [{ "desc": true, "displayName": "Request Rate" }]
+      },
+      "pluginVersion": "11.0.0",
+      "targets": [
+        {
+          "expr": "sum(rate(http_server_requests_total[5m])) by (service_name)",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "",
+          "refId": "rate"
+        },
+        {
+          "expr": "100 * sum(rate(http_server_requests_total{http_status_code=~\"5..\"}[5m])) by (service_name) / sum(rate(http_server_requests_total[5m])) by (service_name)",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "",
+          "refId": "errors"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(http_server_duration_bucket[5m])) by (le, service_name))",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "",
+          "refId": "latency"
+        }
+      ],
+      "title": "Service Health Summary",
+      "transformations": [
+        {
+          "id": "seriesToColumns",
+          "options": { "byField": "service_name" }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": { "Time": true, "Time 1": true, "Time 2": true, "Time 3": true },
+            "renameByName": {
+              "Value #rate": "Request Rate",
+              "Value #errors": "Error Rate %",
+              "Value #latency": "P95 Latency (ms)",
+              "service_name": "Service"
+            }
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 22 },
+      "id": 5,
+      "title": "Downstream Dependencies",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 23 },
+      "id": 6,
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(http_client_downstream_errors_total[5m])) by (hop)",
+          "legendFormat": "hop {{hop}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Downstream Call Errors by Hop",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "jaeger", "uid": "jaeger" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 23 },
+      "id": 7,
+      "options": {
+        "query": "{service.name=\"demo-app\" && span.name=\"api_chain\"}",
+        "serviceName": "demo-app"
+      },
+      "targets": [
+        {
+          "datasource": { "type": "jaeger", "uid": "jaeger" },
+          "operation": "api_chain",
+          "query": "{service.name=\"demo-app\"}",
+          "queryType": "search",
+          "refId": "A",
+          "service": "demo-app"
+        }
+      ],
+      "title": "Chain Trace Samples",
+      "type": "traces"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["observability", "service-map", "dependencies", "service-mesh"],
+  "templating": { "list": [] },
+  "time": { "from": "now-1h", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Service Dependency Map",
+  "uid": "service-mesh-map",
+  "version": 1,
+  "weekStart": ""
+}

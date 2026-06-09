@@ -1,0 +1,137 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+env:
+  PYTHON_VERSION: "3.12"
+  NAMESPACE: observability
+
+jobs:
+  lint-python:
+    name: Lint Python App
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: app/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install ruff
+
+      - name: Ruff lint
+        run: ruff check main.py
+
+      - name: Ruff format check
+        run: ruff format --check main.py
+
+      - name: Python syntax check
+        run: python -m py_compile main.py
+
+  validate-kubernetes:
+    name: Validate Kubernetes Manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | tar xz
+          sudo mv kubeconform /usr/local/bin/
+
+      - name: Validate manifests
+        run: |
+          for file in kubernetes/*.yml otel/instrumentation.yml; do
+            echo "Validating ${file}..."
+            kubeconform -strict -summary -ignore-missing-schemas "${file}"
+          done
+
+      - name: Dry-run with kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Kubectl dry-run
+        run: |
+          kubectl apply --dry-run=client -f kubernetes/namespace.yml
+          kubectl apply --dry-run=client -f kubernetes/jaeger.yml
+          kubectl apply --dry-run=client -f kubernetes/zipkin.yml
+          kubectl apply --dry-run=client -f kubernetes/otel-collector.yml
+          kubectl apply --dry-run=client -f kubernetes/kiali.yml
+          kubectl apply --dry-run=client -f otel/instrumentation.yml
+
+  validate-otel-config:
+    name: Validate OTel Configuration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install yq
+        run: sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.3/yq_linux_amd64 && sudo chmod +x /usr/local/bin/yq
+
+      - name: Validate OTel config structure
+        run: |
+          yq eval '.receivers' otel/otel-config.yml >/dev/null
+          yq eval '.processors' otel/otel-config.yml >/dev/null
+          yq eval '.exporters' otel/otel-config.yml >/dev/null
+          yq eval '.service.pipelines.traces' otel/otel-config.yml >/dev/null
+          yq eval '.service.pipelines.metrics' otel/otel-config.yml >/dev/null
+          echo "OTel config structure is valid"
+
+      - name: Validate collector config in manifest
+        run: |
+          yq eval '.data["otel-config.yaml"]' kubernetes/otel-collector.yml | yq eval '.service.pipelines' - >/dev/null
+
+  validate-dashboards:
+    name: Validate Grafana Dashboards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate JSON dashboards
+        run: |
+          python -m json.tool dashboards/traces-dashboard.json > /dev/null
+          python -m json.tool dashboards/service-map.json > /dev/null
+          echo "Dashboard JSON is valid"
+
+  docker-build:
+    name: Build Docker Image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: app
+          file: app/Dockerfile
+          push: false
+          tags: service-mesh-observability:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  shellcheck:
+    name: Shell Script Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run ShellCheck
+        uses: koalaman/shellcheck-action@v0.9
+        with:
+          scandir: scripts

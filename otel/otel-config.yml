@@ -1,0 +1,155 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+        cors:
+          allowed_origins:
+            - "http://*"
+            - "https://*"
+  zipkin:
+    endpoint: 0.0.0.0:9412
+  jaeger:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:14250
+      thrift_http:
+        endpoint: 0.0.0.0:14268
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: instrumented-apps
+          scrape_interval: 15s
+          kubernetes_sd_configs:
+            - role: pod
+          relabel_configs:
+            - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+              action: keep
+              regex: true
+            - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+              action: replace
+              target_label: __metrics_path__
+              regex: (.+)
+            - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+              action: replace
+              regex: ([^:]+)(?::\d+)?;(\d+)
+              replacement: $$1:$$2
+              target_label: __address__
+            - action: labelmap
+              regex: __meta_kubernetes_pod_label_(.+)
+            - source_labels: [__meta_kubernetes_namespace]
+              action: replace
+              target_label: kubernetes_namespace
+            - source_labels: [__meta_kubernetes_pod_name]
+              action: replace
+              target_label: kubernetes_pod_name
+
+processors:
+  batch:
+    timeout: 5s
+    send_batch_size: 1024
+    send_batch_max_size: 2048
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 25
+  resource:
+    attributes:
+      - key: deployment.environment
+        value: ${env:DEPLOYMENT_ENVIRONMENT}
+        action: upsert
+      - key: service.version
+        from_attribute: service.version
+        action: upsert
+  attributes:
+    actions:
+      - key: http.route
+        action: extract
+        pattern: ^/(?P<route>.*)$
+        from_attribute: http.target
+  transform:
+    trace_statements:
+      - context: span
+        statements:
+          - set(attributes["http.status_class"], Concat(["", Int(attributes["http.status_code"]) / 100], "")) where attributes["http.status_code"] != nil
+  tail_sampling:
+    decision_wait: 10s
+    num_traces: 100000
+    expected_new_traces_per_sec: 1000
+    policies:
+      - name: always-sample-errors
+        type: status_code
+        status_code:
+          status_codes: [ERROR]
+      - name: sample-slow-traces
+        type: latency
+        latency:
+          threshold_ms: 1000
+      - name: sample-health-checks
+        type: string_attribute
+        string_attribute:
+          key: http.route
+          values: [/health, /ready, /live]
+          enabled_regex_matching: false
+          invert_match: true
+      - name: probabilistic-sample
+        type: probabilistic
+        probabilistic:
+          sampling_percentage: 25
+
+exporters:
+  otlp/jaeger:
+    endpoint: ${env:JAEGER_ENDPOINT}
+    tls:
+      insecure: true
+    sending_queue:
+      enabled: true
+      num_consumers: 4
+      queue_size: 1000
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 300s
+  zipkin:
+    endpoint: ${env:ZIPKIN_ENDPOINT}
+    format: json
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    const_labels:
+      collector: otel
+      environment: ${env:DEPLOYMENT_ENVIRONMENT}
+  otlphttp/tempo:
+    endpoint: ${env:TEMPO_ENDPOINT}
+    tls:
+      insecure: true
+  logging:
+    loglevel: ${env:OTEL_LOG_LEVEL}
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  pprof:
+    endpoint: 0.0.0.0:1777
+  zpages:
+    endpoint: 0.0.0.0:55679
+
+service:
+  extensions: [health_check, pprof, zpages]
+  pipelines:
+    traces:
+      receivers: [otlp, zipkin, jaeger]
+      processors: [memory_limiter, resource, attributes, transform, tail_sampling, batch]
+      exporters: [otlp/jaeger, zipkin, logging]
+    metrics:
+      receivers: [otlp, prometheus]
+      processors: [memory_limiter, resource, batch]
+      exporters: [prometheus, logging]
+  telemetry:
+    logs:
+      level: info
+    metrics:
+      level: detailed
+      address: 0.0.0.0:8888
